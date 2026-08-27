@@ -3,3 +3,4 @@ langchain-community
 google-genai
 gunicorn
 wikipedia
+flask
