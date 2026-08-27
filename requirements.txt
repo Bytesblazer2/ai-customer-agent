@@ -1,6 +1,7 @@
-google-adk
-langchain-community
-google-genai
+Flask
+flask-cors
 gunicorn
-wikipedia
-flask
+requests
+google-adk
+langchain
+langchain-community

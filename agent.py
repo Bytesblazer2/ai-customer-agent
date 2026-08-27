@@ -1,9 +1,12 @@
 import os
+import sys
+import signal
 import logging
 import asyncio
 import concurrent.futures
 import threading
 from flask import Flask, request, jsonify
+from flask_cors import CORS
 from google.adk import Agent
 from google.adk.tools.langchain_tool import LangchainTool
 from langchain_community.tools import WikipediaQueryRun
@@ -36,6 +39,7 @@ EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=int(os.getenv("MAX_
 
 # Set up Flask server
 app = Flask(__name__)
+CORS(app)
 
 @app.route("/", methods=["GET"])
 def health_check():
@@ -93,7 +97,29 @@ def chat():
         logger.exception("Agent call failed")
         return jsonify({"error": "Internal server error", "details": str(exc)}), 500
 
+
+def _graceful_shutdown(signum, frame):
+    logger.info(f"Received signal {signum}; shutting down executor and exiting")
+    try:
+        EXECUTOR.shutdown(wait=False)
+    except Exception:
+        logger.exception("Error while shutting down executor")
+    # If the Agent has any cleanup API call, call it here (e.g., agent.close())
+    try:
+        if hasattr(agent, "close"):
+            agent.close()
+    except Exception:
+        logger.debug("Agent cleanup failed or not supported")
+    sys.exit(0)
+
+# Register signal handlers for graceful termination (Render sends SIGTERM)
+signal.signal(signal.SIGINT, _graceful_shutdown)
+signal.signal(signal.SIGTERM, _graceful_shutdown)
+
 if __name__ == "__main__":
     # Use a simple Flask server for local testing only. In production on Render use Gunicorn.
     port = int(os.getenv("PORT", "8080"))
-    app.run(host="0.0.0.0", port=port)
+    try:
+        app.run(host="0.0.0.0", port=port)
+    except KeyboardInterrupt:
+        _graceful_shutdown(signal.SIGINT, None)
