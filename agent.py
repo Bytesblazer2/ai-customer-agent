@@ -62,30 +62,25 @@ def chat():
     timeout_seconds = float(os.getenv("AGENT_TIMEOUT", "15"))
 
     def _run_agent(msg):
-        # If Agent.run returns coroutine, run it in an event loop
+        # Ensure Agent.run is executed while holding the lock if it's not thread-safe
         try:
-            result = agent.run(msg)
-            if asyncio.iscoroutine(result):
-                return asyncio.run(result)
-            return result
+            with AGENT_LOCK:
+                result = agent.run(msg)
+                if asyncio.iscoroutine(result):
+                    return asyncio.run(result)
+                return result
         except Exception:
-            # Re-raise so outer try/except catches and logs
+            # Let the outer handler log and respond
             raise
 
-    # Run with lock and timeout
     future = None
     try:
-        # If agent is not thread-safe we hold a lock while scheduling/running
-        with AGENT_LOCK:
-            future = EXECUTOR.submit(_run_agent, user_message)
-
+        future = EXECUTOR.submit(_run_agent, user_message)
         result = future.result(timeout=timeout_seconds)
-        # Convert to JSON-serializable form
         return jsonify({"response": str(result)}), 200
 
     except concurrent.futures.TimeoutError:
         logger.exception("Agent call timed out")
-        # attempt to cancel if still running
         if future and not future.done():
             try:
                 future.cancel()
@@ -93,9 +88,10 @@ def chat():
                 logger.debug("Failed to cancel future")
         return jsonify({"error": f"Agent timed out after {timeout_seconds} seconds"}), 504
 
-    except Exception as exc:
+    except Exception:
         logger.exception("Agent call failed")
-        return jsonify({"error": "Internal server error", "details": str(exc)}), 500
+        # Do not leak internal exception details to clients
+        return jsonify({"error": "Internal server error"}), 500
 
 
 def _graceful_shutdown(signum, frame):
@@ -104,7 +100,6 @@ def _graceful_shutdown(signum, frame):
         EXECUTOR.shutdown(wait=False)
     except Exception:
         logger.exception("Error while shutting down executor")
-    # If the Agent has any cleanup API call, call it here (e.g., agent.close())
     try:
         if hasattr(agent, "close"):
             agent.close()
@@ -117,7 +112,7 @@ signal.signal(signal.SIGINT, _graceful_shutdown)
 signal.signal(signal.SIGTERM, _graceful_shutdown)
 
 if __name__ == "__main__":
-    # Use a simple Flask server for local testing only. In production on Render use Gunicorn.
+    # Local development server only. For production use Gunicorn as documented.
     port = int(os.getenv("PORT", "8080"))
     try:
         app.run(host="0.0.0.0", port=port)
