@@ -2,4 +2,4 @@ google-adk
 langchain-community
 google-genai
 gunicorn
-
+wikipedia
